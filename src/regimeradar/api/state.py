@@ -4,18 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import math
 import time
 from collections import deque
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 import orjson
 from fastapi import WebSocket
 
 from regimeradar.engine.labeler import ForecastLabeler
 from regimeradar.engine.pipeline import FeaturePipeline
+from regimeradar.game.rounds import GameRoundManager
 from regimeradar.models.baselines import EwmaForecaster, PersistenceForecaster, rv_to_log
 
 logger = logging.getLogger(__name__)
@@ -108,7 +107,7 @@ class RadarEngine:
         self.hmm_model: Any | None = None
         self.lgbm_model: Any | None = None
         self.river_model: Any | None = None
-        self.game_manager: Any | None = None
+        self.game_manager = GameRoundManager(db_path=db_path)
         self.ws_manager = ConnectionManager(max_per_ip=5)
 
         self.ws_connected: bool = False

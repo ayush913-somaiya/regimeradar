@@ -92,7 +92,7 @@ async def stream_events(
                 while stop_event is None or not stop_event.is_set():
                     try:
                         raw = await asyncio.wait_for(ws.recv(), timeout=watchdog_timeout)
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         logger.warning(
                             "Watchdog timeout (%.1fs without message); reconnecting",
                             watchdog_timeout,

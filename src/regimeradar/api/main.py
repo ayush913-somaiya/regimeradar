@@ -5,14 +5,17 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
 import orjson
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import Cookie, FastAPI, HTTPException, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
 from regimeradar.api.state import RadarEngine
 from regimeradar.ingest.binance_ws import stream_events
@@ -21,6 +24,13 @@ logger = logging.getLogger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 WEB_DIR = Path(os.getenv("REGIMERADAR_WEB_DIR", str(PROJECT_ROOT / "web")))
+
+
+class GamePredictRequest(BaseModel):
+    round_id: int
+    nickname: str = Field(default="anon", max_length=24)
+    choice: str
+    confidence: float = Field(default=0.70, ge=0.50, le=0.99)
 
 
 def create_app(
@@ -60,9 +70,9 @@ def create_app(
                         break
             except asyncio.CancelledError:
                 pass
-            except Exception as exc:
+            except Exception:
                 engine.ws_connected = False
-                logger.exception("Ingest loop error: %s", exc)
+                logger.exception("Ingest loop error")
 
         async def tick_loop() -> None:
             try:
@@ -88,6 +98,8 @@ def create_app(
             if tasks:
                 await asyncio.gather(*tasks, return_exceptions=True)
             await engine.labeler.close()
+            if engine.game_manager is not None:
+                await engine.game_manager.close()
 
     app = FastAPI(title="RegimeRadar", version="0.1.0", lifespan=lifespan)
     app.state.engine = engine
@@ -125,6 +137,39 @@ def create_app(
     @app.get("/api/history")
     async def history() -> JSONResponse:
         return JSONResponse({"points": list(engine.history)})
+
+    @app.post("/api/game/predict")
+    async def game_predict(
+        body: GamePredictRequest,
+        response: Response,
+        rr_session: str | None = Cookie(default=None),
+    ) -> JSONResponse:
+        if engine.game_manager is None:
+            raise HTTPException(status_code=503, detail="Game manager unavailable")
+        session_id = rr_session or uuid.uuid4().hex
+        now_sec = int(engine.last_tick_ts) if engine.last_tick_ts > 0 else int(time.time())
+        ok, msg = engine.game_manager.submit_prediction(
+            round_id=body.round_id,
+            session_id=session_id,
+            nickname=body.nickname,
+            choice=body.choice,
+            confidence=body.confidence,
+            now_sec=now_sec,
+        )
+        if not ok:
+            status_code = 409 if "Duplicate" in msg else 400
+            raise HTTPException(status_code=status_code, detail=msg)
+        resp = JSONResponse({"status": "ok", "message": msg, "round_id": body.round_id})
+        if rr_session is None:
+            resp.set_cookie("rr_session", session_id, httponly=True, samesite="lax", max_age=86400 * 30)
+        return resp
+
+    @app.get("/api/game/leaderboard")
+    async def game_leaderboard() -> JSONResponse:
+        if engine.game_manager is None:
+            return JSONResponse({"entries": []})
+        entries = await engine.game_manager.get_daily_leaderboard()
+        return JSONResponse({"entries": entries})
 
     @app.websocket("/ws")
     async def websocket_endpoint(ws: WebSocket) -> None:

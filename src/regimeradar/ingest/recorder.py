@@ -97,7 +97,7 @@ class ParquetRecorder:
         if not self._book_buffer and not self._trade_buffer:
             return None, None
 
-        now_utc = dt.datetime.now(dt.timezone.utc)
+        now_utc = dt.datetime.now(dt.UTC)
         day_dir, prefix = self._next_prefix(now_utc)
         book_path: Path | None = None
         trade_path: Path | None = None

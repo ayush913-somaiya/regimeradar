@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 import joblib
 import numpy as np
@@ -54,7 +55,6 @@ class OnlineHMMRegimeFilter:
 
     def _log_emission(self, x_scaled: np.ndarray) -> np.ndarray:
         """Compute diagonal Gaussian log-likelihood log p(x_t | state=k) for each state k."""
-        n_dim = x_scaled.shape[0]
         covs = self.covars
         # Support hmmlearn diag covars shape (K, D) or (K, D, D)
         if covs.ndim == 3:
