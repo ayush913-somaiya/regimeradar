@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>RegimeRadar — Live Model Scoreboard &amp; Calibration</title>
+  <script src="/config.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.3/dist/cdn.min.js"></script>
   <style>
     :root {
@@ -117,7 +118,7 @@
 
         async refresh() {
           try {
-            const res = await fetch('/api/scoreboard?window_seconds=3600');
+            const res = await fetch(window.rrApiUrl('/api/scoreboard?window_seconds=3600'));
             if (res.ok) {
               this.board = await res.json();
               this.drawReliability();

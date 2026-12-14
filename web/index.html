@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>RegimeRadar — Live BTC/USDT Volatility &amp; Regime Monitor</title>
+  <script src="/config.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.3/dist/cdn.min.js"></script>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/uplot@1.6.31/dist/uPlot.min.css" />
   <script src="https://cdn.jsdelivr.net/npm/uplot@1.6.31/dist/uPlot.iife.min.js"></script>
@@ -364,21 +365,21 @@
 
         async loadHistory() {
           try {
-            const res = await fetch('/api/history');
+            const res = await fetch(window.rrApiUrl('/api/history'));
             const data = await res.json();
             for (const pt of (data.points || [])) {
               this.pushChartPoint(pt.ts, pt.log_rv_30s, pt.models || {});
             }
           } catch {}
           try {
-            const sbRes = await fetch('/api/scoreboard');
+            const sbRes = await fetch(window.rrApiUrl('/api/scoreboard'));
             this.scoreboard = await sbRes.json();
           } catch {}
         },
 
         async checkGameEnabled() {
           try {
-            const res = await fetch('/api/game/leaderboard');
+            const res = await fetch(window.rrApiUrl('/api/game/leaderboard'));
             if (res.ok) {
               this.gameEnabled = true;
               const data = await res.json();
@@ -388,8 +389,7 @@
         },
 
         connectWs() {
-          const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-          const ws = new WebSocket(`${proto}//${location.host}/ws`);
+          const ws = new WebSocket(window.rrWsUrl('/ws'));
           ws.onopen = () => { this.connected = true; };
           ws.onclose = () => {
             this.connected = false;
@@ -553,8 +553,9 @@
         async submitPick(choice) {
           if (!this.game.round_id) return;
           try {
-            const res = await fetch('/api/game/predict', {
+            const res = await fetch(window.rrApiUrl('/api/game/predict'), {
               method: 'POST',
+              credentials: 'include',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 round_id: this.game.round_id,
@@ -577,7 +578,7 @@
 
         async refreshLeaderboard() {
           try {
-            const res = await fetch('/api/game/leaderboard');
+            const res = await fetch(window.rrApiUrl('/api/game/leaderboard'));
             if (res.ok) {
               const data = await res.json();
               this.leaderboard = data.entries || [];

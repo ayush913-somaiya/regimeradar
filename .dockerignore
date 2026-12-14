@@ -1,0 +1,10 @@
+.venv/
+.git/
+.pytest_cache/
+__pycache__/
+*.pyc
+data/
+artifacts/*.joblib
+artifacts/*.joblib.bak
+tests/
+docs/

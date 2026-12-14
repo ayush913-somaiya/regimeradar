@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import time
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -58,6 +59,38 @@ class ForecastLabeler:
             """
         )
         await self._conn.commit()
+        await self._hydrate_recent()
+
+    async def _hydrate_recent(self, window_seconds: int = 3600) -> None:
+        """Load the trailing 1h of resolved forecasts from SQLite so restarts preserve scoreboard."""
+        if self._conn is None:
+            return
+        cutoff = int(time.time()) - window_seconds
+        cur = await self._conn.execute(
+            """
+            SELECT forecast_sec, resolved_sec, actual_rv30, actual_log_rv30,
+                   spike_threshold, is_spike, preds_json, losses_json
+            FROM forecasts
+            WHERE resolved = 1 AND resolved_sec >= ?
+            ORDER BY resolved_sec ASC;
+            """,
+            (cutoff,),
+        )
+        rows = await cur.fetchall()
+        for r in rows:
+            self._resolved_history.append(
+                {
+                    "forecast_sec": int(r[0]),
+                    "resolved_sec": int(r[1]),
+                    "actual_rv30": float(r[2]),
+                    "actual_log_rv30": float(r[3]),
+                    "spike_threshold": float(r[4] or 0.0),
+                    "is_spike": bool(r[5]),
+                    "preds": json.loads(r[6]),
+                    "losses": json.loads(r[7]),
+                    "features": {},
+                }
+            )
 
     async def close(self) -> None:
         if self._conn is not None:

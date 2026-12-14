@@ -12,13 +12,16 @@ from pathlib import Path
 from typing import Any
 
 import orjson
-from fastapi import Cookie, FastAPI, HTTPException, Response, WebSocket, WebSocketDisconnect
+from fastapi import Cookie, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from regimeradar.api.state import RadarEngine
 from regimeradar.ingest.binance_ws import stream_events
+from regimeradar.ingest.recorder import ParquetRecorder
+from regimeradar.models.training import backup_and_retrain
 
 logger = logging.getLogger(__name__)
 
@@ -33,21 +36,40 @@ class GamePredictRequest(BaseModel):
     confidence: float = Field(default=0.70, ge=0.50, le=0.99)
 
 
+def extract_client_ip(headers: Any, fallback_host: str | None) -> str:
+    """Resolve client IP behind Cloudflare / reverse proxies."""
+    cf_ip = headers.get("cf-connecting-ip")
+    if cf_ip:
+        return cf_ip.strip()
+    xff = headers.get("x-forwarded-for")
+    if xff:
+        return xff.split(",")[0].strip()
+    return fallback_host or "unknown"
+
+
 def create_app(
     db_path: str | Path | None = None,
     artifacts_dir: str | Path | None = None,
     disable_live: bool | None = None,
 ) -> FastAPI:
     """Create and configure the RegimeRadar FastAPI application."""
-    resolved_db = Path(db_path) if db_path else PROJECT_ROOT / "data" / "regimeradar.db"
-    resolved_artifacts = Path(artifacts_dir) if artifacts_dir else PROJECT_ROOT / "artifacts"
+    data_root = Path(os.getenv("REGIMERADAR_DATA_DIR", str(PROJECT_ROOT / "data")))
+    resolved_db = Path(
+        db_path or os.getenv("REGIMERADAR_DB_PATH", str(data_root / "regimeradar.db"))
+    )
+    resolved_artifacts = Path(
+        artifacts_dir or os.getenv("REGIMERADAR_ARTIFACTS_DIR", str(PROJECT_ROOT / "artifacts"))
+    )
     live_disabled = (
         disable_live
         if disable_live is not None
         else os.getenv("REGIMERADAR_DISABLE_LIVE", "0") == "1"
     )
+    enable_recorder = os.getenv("REGIMERADAR_ENABLE_RECORDER", "1") == "1"
+    retrain_minutes = int(os.getenv("REGIMERADAR_AUTO_RETRAIN_MINUTES", "60"))
 
     engine = RadarEngine(db_path=resolved_db, artifacts_dir=resolved_artifacts)
+    recorder = ParquetRecorder(data_dir=data_root / "raw", flush_interval=60.0) if enable_recorder else None
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -61,6 +83,8 @@ def create_app(
         async def ingest_loop() -> None:
             try:
                 async for event in stream_events(stop_event=stop_event):
+                    if recorder is not None:
+                        recorder.add_event(event)
                     forecast_msgs, resolved_msgs = await engine.process_event(event)
                     for msg in forecast_msgs:
                         await engine.ws_manager.broadcast_json(msg)
@@ -73,6 +97,9 @@ def create_app(
             except Exception:
                 engine.ws_connected = False
                 logger.exception("Ingest loop error")
+            finally:
+                if recorder is not None:
+                    recorder.flush()
 
         async def tick_loop() -> None:
             try:
@@ -84,9 +111,34 @@ def create_app(
             except asyncio.CancelledError:
                 pass
 
+        async def retrain_loop() -> None:
+            try:
+                while not stop_event.is_set():
+                    await asyncio.sleep(max(5, retrain_minutes) * 60)
+                    try:
+                        filt, lgbm_f, _ = await asyncio.to_thread(
+                            backup_and_retrain,
+                            data_root / "raw",
+                            resolved_artifacts,
+                        )
+                        engine.hmm_model = filt
+                        engine.lgbm_model = lgbm_f
+                        logger.info(
+                            "Hourly retrain complete (trained_hours=%.3f)",
+                            lgbm_f.trained_hours,
+                        )
+                    except RuntimeError as exc:
+                        logger.info("Skipping scheduled retrain: %s", exc)
+                    except Exception:
+                        logger.exception("Scheduled retrain failed")
+            except asyncio.CancelledError:
+                pass
+
         if not live_disabled:
             tasks.append(asyncio.create_task(ingest_loop(), name="ingest_loop"))
             tasks.append(asyncio.create_task(tick_loop(), name="tick_loop"))
+            if retrain_minutes > 0:
+                tasks.append(asyncio.create_task(retrain_loop(), name="retrain_loop"))
 
         app.state.engine = engine
         try:
@@ -102,6 +154,16 @@ def create_app(
                 await engine.game_manager.close()
 
     app = FastAPI(title="RegimeRadar", version="0.1.0", lifespan=lifespan)
+    cors_env = os.getenv("REGIMERADAR_CORS_ORIGINS", "").strip()
+    if cors_env:
+        origins = [o.strip() for o in cors_env.split(",") if o.strip()]
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=origins,
+            allow_credentials=("*" not in origins),
+            allow_methods=["GET", "POST", "OPTIONS"],
+            allow_headers=["*"],
+        )
     app.state.engine = engine
 
     @app.get("/api/health")
@@ -140,8 +202,8 @@ def create_app(
 
     @app.post("/api/game/predict")
     async def game_predict(
+        request: Request,
         body: GamePredictRequest,
-        response: Response,
         rr_session: str | None = Cookie(default=None),
     ) -> JSONResponse:
         if engine.game_manager is None:
@@ -161,7 +223,16 @@ def create_app(
             raise HTTPException(status_code=status_code, detail=msg)
         resp = JSONResponse({"status": "ok", "message": msg, "round_id": body.round_id})
         if rr_session is None:
-            resp.set_cookie("rr_session", session_id, httponly=True, samesite="lax", max_age=86400 * 30)
+            proto = request.headers.get("x-forwarded-proto", request.url.scheme)
+            is_https = proto == "https"
+            resp.set_cookie(
+                "rr_session",
+                session_id,
+                httponly=True,
+                secure=is_https,
+                samesite="none" if (is_https and cors_env) else "lax",
+                max_age=86400 * 30,
+            )
         return resp
 
     @app.get("/api/game/leaderboard")
@@ -173,7 +244,7 @@ def create_app(
 
     @app.websocket("/ws")
     async def websocket_endpoint(ws: WebSocket) -> None:
-        client_ip = ws.client.host if ws.client else "unknown"
+        client_ip = extract_client_ip(ws.headers, ws.client.host if ws.client else None)
         accepted = await engine.ws_manager.connect(ws, client_ip)
         if not accepted:
             return
@@ -184,7 +255,6 @@ def create_app(
             if engine.latest_forecast is not None:
                 await ws.send_text(orjson.dumps(engine.latest_forecast).decode("utf-8"))
             while True:
-                # Keep socket alive; ignore client pings or echo
                 await ws.receive_text()
         except WebSocketDisconnect:
             engine.ws_manager.disconnect(ws)

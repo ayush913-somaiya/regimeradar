@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_STREAMS = "btcusdt@depth20@100ms/btcusdt@aggTrade"
 DEFAULT_WS_HOST = "stream.binance.com:9443"
+FALLBACK_WS_HOST = "data-stream.binance.vision"
 
 
 def build_stream_url(
@@ -72,11 +73,12 @@ async def stream_events(
     stop_event: asyncio.Event | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """Yield normalized Binance book and trade events with auto-reconnect and watchdog."""
-    url = build_stream_url(host=host, streams=streams)
+    active_host = (host or os.getenv("BINANCE_WS_HOST") or DEFAULT_WS_HOST).strip()
     proxy_cfg = os.getenv("BINANCE_WS_PROXY") or None
     backoff = initial_backoff
 
     while stop_event is None or not stop_event.is_set():
+        url = build_stream_url(host=active_host, streams=streams)
         try:
             logger.info("Connecting to Binance WS: %s", url)
             async with websockets.connect(
@@ -106,6 +108,10 @@ async def stream_events(
         except Exception as exc:
             if stop_event is not None and stop_event.is_set():
                 break
+            if "451" in str(exc) and active_host == DEFAULT_WS_HOST and not os.getenv("BINANCE_WS_HOST"):
+                logger.warning("Binance HTTP 451 on %s; switching to %s", active_host, FALLBACK_WS_HOST)
+                active_host = FALLBACK_WS_HOST
+                continue
             logger.warning("Binance WS error (%s); reconnecting in %.1fs", exc, backoff)
             await asyncio.sleep(backoff)
             backoff = min(backoff * 2.0, max_backoff)

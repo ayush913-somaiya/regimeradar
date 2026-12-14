@@ -2,28 +2,20 @@
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 
-from scripts.train_hmm import train_hmm
-from scripts.train_lgbm import train_lgbm
-
-
-def backup_file(path: Path) -> None:
-    if path.exists():
-        shutil.copy2(path, path.with_suffix(path.suffix + ".bak"))
+from regimeradar.models.training import backup_and_retrain
 
 
 def main() -> None:
-    data_dir = Path("data/raw")
-    hmm_out = Path("artifacts/hmm_regime.joblib")
-    lgbm_out = Path("artifacts/lgbm_quantile.joblib")
-
-    backup_file(hmm_out)
-    backup_file(lgbm_out)
-
-    train_hmm(data_dir, hmm_out)
-    train_lgbm(data_dir, hmm_out, lgbm_out)
+    filt, forecaster, metrics = backup_and_retrain(
+        data_dir=Path("data/raw"),
+        artifacts_dir=Path("artifacts"),
+    )
+    print(
+        f"Retrained HMM ({filt.trained_hours:.3f}h) and LightGBM ({forecaster.trained_hours:.3f}h); "
+        f"val n={int(metrics.get('n_val', 0))}"
+    )
 
 
 if __name__ == "__main__":

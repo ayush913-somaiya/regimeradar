@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: regimeradar
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/health
+    envVars:
+      - key: BINANCE_WS_HOST
+        value: data-stream.binance.vision
+      - key: REGIMERADAR_ENABLE_RECORDER
+        value: "1"
+      - key: REGIMERADAR_AUTO_RETRAIN_MINUTES
+        value: "60"
+    disk:
+      name: regimeradar-data
+      mountPath: /app/data
+      sizeGB: 1
