@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RegimeRadar — Live BTC/USDT Volatility &amp; Regime Monitor</title>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.3/dist/cdn.min.js"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/uplot@1.6.31/dist/uPlot.min.css" />
+  <script src="https://cdn.jsdelivr.net/npm/uplot@1.6.31/dist/uPlot.iife.min.js"></script>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --card: #131a26;
+      --border: #1f2a3d;
+      --text: #e5edf7;
+      --muted: #8b9bb4;
+      --green: #10b981;
+      --red: #f43f5e;
+      --amber: #f59e0b;
+      --blue: #3b82f6;
+      --cyan: #06b6d4;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    .container { max-width: 1280px; margin: 0 auto; padding: 14px; }
+    header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 12px; padding: 12px 16px; background: var(--card); border: 1px solid var(--border);
+      border-radius: 12px; margin-bottom: 14px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.1rem; }
+    .dot { width: 10px; height: 10px; border-radius: 999px; display: inline-block; }
+    .dot.ok { background: var(--green); box-shadow: 0 0 8px var(--green); }
+    .dot.err { background: var(--red); }
+    .price-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+    .stat-label { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .stat-val { font-size: 1.15rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .nav-link {
+      color: var(--cyan); text-decoration: none; font-size: 0.85rem; font-weight: 600;
+      padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px;
+    }
+    .nav-link:hover { background: #1a2436; }
+    .grid {
+      display: grid; gap: 14px;
+      grid-template-columns: 1fr;
+    }
+    @media (min-width: 900px) {
+      .grid { grid-template-columns: 1.35fr 1fr; }
+    }
+    .stack { display: flex; flex-direction: column; gap: 14px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px;
+    }
+    .card-head {
+      display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; gap: 8px;
+    }
+    .card-title { font-size: 0.92rem; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+    .tip {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 16px; height: 16px; border-radius: 999px; font-size: 0.68rem;
+      background: #1f2a3d; color: var(--muted); cursor: help;
+    }
+    .badge {
+      padding: 3px 9px; border-radius: 999px; font-size: 0.75rem; font-weight: 700;
+      text-transform: uppercase; letter-spacing: 0.04em;
+    }
+    .badge.Calm { background: rgba(16,185,129,0.16); color: var(--green); }
+    .badge.Active { background: rgba(245,158,11,0.18); color: var(--amber); }
+    .badge.Flash { background: rgba(244,63,94,0.2); color: var(--red); }
+    .prob-row { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 0.82rem; }
+    .prob-bar-bg { flex: 1; height: 8px; background: #1e293b; border-radius: 999px; overflow: hidden; }
+    .prob-bar-fill { height: 100%; transition: width 0.25s ease; }
+    .gauge-track {
+      position: relative; height: 16px; border-radius: 999px;
+      background: linear-gradient(90deg, rgba(244,63,94,0.35), #1e293b 50%, rgba(16,185,129,0.35));
+      overflow: hidden; margin: 10px 0 6px;
+    }
+    .gauge-center { position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; background: #475569; }
+    .gauge-needle {
+      position: absolute; top: 1px; bottom: 1px; width: 10px; margin-left: -5px;
+      border-radius: 999px; background: #f8fafc; box-shadow: 0 0 8px rgba(255,255,255,0.65);
+      transition: left 0.18s ease-out;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 0.82rem; font-variant-numeric: tabular-nums; }
+    th, td { text-align: left; padding: 6px 6px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; font-size: 0.74rem; text-transform: uppercase; }
+    select, input, button {
+      background: #0f1622; color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 6px 10px; font-size: 0.82rem;
+    }
+    button { cursor: pointer; font-weight: 600; }
+    button.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+    button.btn-calm { background: rgba(16,185,129,0.18); border-color: var(--green); color: var(--green); }
+    button.btn-spike { background: rgba(244,63,94,0.18); border-color: var(--red); color: var(--red); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    canvas#depthCanvas { width: 100%; height: 280px; display: block; }
+    #uplotWrap { width: 100%; min-height: 240px; }
+    .muted { color: var(--muted); font-size: 0.78rem; }
+    footer {
+      margin-top: 16px; padding: 12px 16px; background: var(--card);
+      border: 1px solid var(--border); border-radius: 12px; font-size: 0.78rem; color: var(--muted);
+    }
+  </style>
+</head>
+<body x-data="radarApp()" x-init="init()">
+  <div class="container">
+    <header>
+      <div class="brand">
+        <span class="dot" :class="connected ? 'ok' : 'err'"></span>
+        <span>RegimeRadar</span>
+        <span class="muted" x-text="connected ? 'LIVE 4Hz' : 'Reconnecting...'"></span>
+      </div>
+
+      <div class="price-strip">
+        <div>
+          <div class="stat-label">
+            BTC/USDT Mid
+            <span class="tip" title="Average of best bid and best ask prices on Binance Spot.">?</span>
+          </div>
+          <div class="stat-val" x-text="mid ? '$' + mid.toLocaleString(undefined, {minimumFractionDigits:2, maximumFractionDigits:2}) : '—'"></div>
+        </div>
+        <div>
+          <div class="stat-label">
+            Spread (bps)
+            <span class="tip" title="Bid-ask spread in basis points (1 bps = 0.01%). Wider spreads often precede volatility spikes.">?</span>
+          </div>
+          <div class="stat-val" x-text="spreadBps.toFixed(3)"></div>
+        </div>
+        <div>
+          <div class="stat-label">
+            30s Realized Vol
+            <span class="tip" title="Realized volatility over the last 30 seconds from 1-second mid-price log returns (shown in bps).">?</span>
+          </div>
+          <div class="stat-val" x-text="(rv30 * 10000).toFixed(2) + ' bps'"></div>
+        </div>
+        <a class="nav-link" href="/scoreboard.html">Full Scoreboard →</a>
+      </div>
+    </header>
+
+    <div class="grid">
+      <div class="stack">
+        <!-- Forecast Chart -->
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">
+              30s Realized Volatility Forecast (log RV30)
+              <span class="tip" title="Compares realized 30s volatility against each model's median (q50) forecast and 80% uncertainty band (q10 to q90).">?</span>
+            </div>
+            <div>
+              <select x-model="selectedModel" @change="redrawChart()">
+                <option value="ewma">EWMA Baseline</option>
+                <option value="persistence">Persistence Baseline</option>
+                <template x-if="hasModel('lgbm')"><option value="lgbm">LightGBM Quantile</option></template>
+                <template x-if="hasModel('river')"><option value="river">River Adaptive + Conformal</option></template>
+              </select>
+            </div>
+          </div>
+          <div id="uplotWrap"></div>
+          <div class="muted" style="margin-top:6px;">
+            Solid cyan: actual log(RV30) · Amber line: model q50 · Shaded band: q10–q90 interval.
+          </div>
+        </div>
+
+        <!-- Depth Ladder -->
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">
+              Top-20 Order Book Depth Ladder
+              <span class="tip" title="Live top-20 resting bids (green) and asks (red). Thinning depth near the touch signals fragile liquidity.">?</span>
+            </div>
+            <span class="muted" x-text="'Microprice offset: ' + microOffsetBps.toFixed(3) + ' bps'"></span>
+          </div>
+          <canvas id="depthCanvas"></canvas>
+        </div>
+      </div>
+
+      <div class="stack">
+        <!-- Regime Card -->
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">
+              Market Regime
+              <span class="tip" title="Causal forward-filtered Hidden Markov Model probabilities over Calm, Active, and Flash regimes (never uses future data).">?</span>
+            </div>
+            <span class="badge" :class="regime.state" x-text="regime.state"></span>
+          </div>
+          <template x-for="name in ['Calm', 'Active', 'Flash']" :key="name">
+            <div class="prob-row">
+              <span style="width:52px;" x-text="name"></span>
+              <div class="prob-bar-bg">
+                <div class="prob-bar-fill"
+                     :style="{width: ((regime.probs[name] || 0) * 100).toFixed(1) + '%', background: regimeColor(name)}"></div>
+              </div>
+              <span style="width:44px; text-align:right;" x-text="((regime.probs[name] || 0) * 100).toFixed(0) + '%'"></span>
+            </div>
+          </template>
+          <div class="muted" style="margin-top:8px;">
+            Source: <span x-text="regime.source"></span> ·
+            <span x-text="regime.trained_hours > 0 ? ('Trained on ' + regime.trained_hours.toFixed(2) + ' hours, retrains hourly') : 'Untrained placeholder (record data & run train_hmm.py)'"></span>
+          </div>
+        </div>
+
+        <!-- Pressure Gauge -->
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">
+              Order Book Pressure Gauge (Top-10 Imbalance)
+              <span class="tip" title="Bid vs ask volume imbalance across top 10 levels, EMA-smoothed to remove microsecond jitter. +1 = heavy bids, -1 = heavy asks.">?</span>
+            </div>
+            <span class="stat-val" style="font-size:0.95rem;" x-text="(emaImbalance >= 0 ? '+' : '') + emaImbalance.toFixed(3)"></span>
+          </div>
+          <div class="gauge-track">
+            <div class="gauge-center"></div>
+            <div class="gauge-needle" :style="{left: (((emaImbalance + 1) / 2) * 100).toFixed(1) + '%'}"></div>
+          </div>
+          <div style="display:flex; justify-content:space-between;" class="muted">
+            <span>Ask heavy (-1.0)</span>
+            <span>Balanced (0.0)</span>
+            <span>Bid heavy (+1.0)</span>
+          </div>
+        </div>
+
+        <!-- Scoreboard Widget -->
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">
+              Live 1h Scoreboard (t+30s Verified)
+              <span class="tip" title="Every 1s forecast is scored 30 seconds later using pinball loss (lower is better) and 80% interval coverage.">?</span>
+            </div>
+            <span class="muted" x-text="'n=' + scoreboard.n_resolved"></span>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>Model</th>
+                <th>Pinball</th>
+                <th>Cov 80%</th>
+                <th>Lift vs EWMA</th>
+              </tr>
+            </thead>
+            <tbody>
+              <template x-for="[mname, stats] in Object.entries(scoreboard.models || {})" :key="mname">
+                <tr>
+                  <td x-text="mname"></td>
+                  <td x-text="stats.mean_pinball.toFixed(4)"></td>
+                  <td x-text="(stats.coverage_80 * 100).toFixed(1) + '%'"></td>
+                  <td :style="{color: stats.lift_vs_ewma >= 0 ? 'var(--green)' : 'var(--red)'}"
+                      x-text="(stats.lift_vs_ewma * 100).toFixed(1) + '%'"></td>
+                </tr>
+              </template>
+              <tr x-show="Object.keys(scoreboard.models || {}).length === 0">
+                <td colspan="4" class="muted">Waiting 30s for first forecasts to resolve...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Beat the Regime Game Panel -->
+        <div class="card" x-show="gameEnabled">
+          <div class="card-head">
+            <div class="card-title">
+              Beat the Regime (30s Round)
+              <span class="tip" title="Guess whether the next 30s realized volatility will spike above the trailing 1h 80th percentile. Scored with 100*(1 - Brier).">?</span>
+            </div>
+            <span class="badge" :class="game.phase === 'open' ? 'Calm' : 'Active'"
+                  x-text="game.round_id ? ('#' + game.round_id + ' · ' + game.phase + ' (' + game.seconds_left.toFixed(0) + 's)') : 'Starting...'"></span>
+          </div>
+
+          <div style="display:flex; gap:8px; margin-bottom:8px;">
+            <input type="text" x-model="nickname" placeholder="Nickname" style="flex:1;" />
+            <label class="muted" style="display:flex; align-items:center; gap:6px;">
+              Conf: <span x-text="confidence + '%'"></span>
+              <input type="range" min="55" max="95" step="5" x-model.number="confidence" style="width:90px; padding:0;" />
+            </label>
+          </div>
+
+          <div style="display:flex; gap:8px;">
+            <button class="btn-calm" style="flex:1;" :disabled="game.phase !== 'open' || submittedRound === game.round_id"
+                    @click="submitPick('calm')">Calm</button>
+            <button class="btn-spike" style="flex:1;" :disabled="game.phase !== 'open' || submittedRound === game.round_id"
+                    @click="submitPick('spike')">Spike</button>
+          </div>
+
+          <div class="muted" style="margin-top:8px;" x-show="gameNotice" x-text="gameNotice"></div>
+          <div class="muted" style="margin-top:6px;" x-show="game.model_prob_spike !== null && game.phase !== 'open'">
+            Model spike prob (revealed after lock-in): <strong x-text="((game.model_prob_spike || 0) * 100).toFixed(0) + '%'"></strong>
+          </div>
+
+          <div style="margin-top:10px;" x-show="leaderboard.length > 0">
+            <div class="stat-label" style="margin-bottom:4px;">Daily Leaderboard</div>
+            <table>
+              <thead><tr><th>Player</th><th>Avg Score</th><th>Rounds</th></tr></thead>
+              <tbody>
+                <template x-for="row in leaderboard.slice(0, 5)" :key="row.nickname">
+                  <tr>
+                    <td x-text="row.nickname"></td>
+                    <td x-text="row.avg_score.toFixed(1)"></td>
+                    <td x-text="row.rounds"></td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <footer>
+      <strong>Disclaimer:</strong> RegimeRadar is an educational and paper-trading research tool for market microstructure and short-horizon volatility modeling. It never predicts price direction and is not financial advice. Early live scores reflect a small sample and are for demonstration only.
+    </footer>
+  </div>
+
+  <script>
+    function radarApp() {
+      return {
+        connected: false,
+        mid: 0,
+        spreadBps: 0,
+        microOffsetBps: 0,
+        rv30: 0,
+        emaImbalance: 0,
+        bids: [],
+        asks: [],
+        selectedModel: 'ewma',
+        availableModels: ['ewma', 'persistence'],
+        regime: { state: 'Calm', probs: { Calm: 0.8, Active: 0.15, Flash: 0.05 }, source: 'initializing', trained_hours: 0 },
+        scoreboard: { n_resolved: 0, models: {} },
+        seriesTs: [],
+        seriesActual: [],
+        seriesModels: {},
+        uplot: null,
+
+        // Game state (activated when backend game endpoints exist)
+        gameEnabled: false,
+        game: { round_id: 0, phase: 'open', seconds_left: 0, model_prob_spike: null },
+        nickname: 'trader_' + Math.floor(Math.random() * 900 + 100),
+        confidence: 70,
+        submittedRound: null,
+        gameNotice: '',
+        leaderboard: [],
+
+        async init() {
+          await this.loadHistory();
+          await this.checkGameEnabled();
+          this.initChart();
+          this.connectWs();
+        },
+
+        hasModel(name) {
+          return this.availableModels.includes(name);
+        },
+
+        regimeColor(name) {
+          if (name === 'Calm') return '#10b981';
+          if (name === 'Active') return '#f59e0b';
+          return '#f43f5e';
+        },
+
+        async loadHistory() {
+          try {
+            const res = await fetch('/api/history');
+            const data = await res.json();
+            for (const pt of (data.points || [])) {
+              this.pushChartPoint(pt.ts, pt.log_rv_30s, pt.models || {});
+            }
+          } catch {}
+          try {
+            const sbRes = await fetch('/api/scoreboard');
+            this.scoreboard = await sbRes.json();
+          } catch {}
+        },
+
+        async checkGameEnabled() {
+          try {
+            const res = await fetch('/api/game/leaderboard');
+            if (res.ok) {
+              this.gameEnabled = true;
+              const data = await res.json();
+              this.leaderboard = data.entries || [];
+            }
+          } catch {}
+        },
+
+        connectWs() {
+          const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+          const ws = new WebSocket(`${proto}//${location.host}/ws`);
+          ws.onopen = () => { this.connected = true; };
+          ws.onclose = () => {
+            this.connected = false;
+            setTimeout(() => this.connectWs(), 2000);
+          };
+          ws.onerror = () => { ws.close(); };
+          ws.onmessage = (ev) => {
+            const msg = JSON.parse(ev.data);
+            if (msg.type === 'tick') {
+              this.mid = msg.mid || this.mid;
+              this.spreadBps = msg.spread_bps || 0;
+              this.microOffsetBps = msg.microprice_offset_bps || 0;
+              const rawImb = msg.imbalance_10 || 0;
+              this.emaImbalance = 0.25 * rawImb + 0.75 * this.emaImbalance;
+              this.bids = msg.bids || [];
+              this.asks = msg.asks || [];
+              this.drawDepthLadder();
+            } else if (msg.type === 'forecast') {
+              this.rv30 = msg.rv_30s || 0;
+              if (msg.regime) this.regime = msg.regime;
+              if (msg.models) {
+                this.availableModels = Object.keys(msg.models);
+                if (!this.availableModels.includes(this.selectedModel)) {
+                  this.selectedModel = this.availableModels[0] || 'ewma';
+                }
+                this.pushChartPoint(msg.ts, msg.log_rv_30s, msg.models);
+                this.redrawChart();
+              }
+              if (msg.game) {
+                this.gameEnabled = true;
+                this.game = msg.game;
+                if (msg.game.last_result_text) {
+                  this.gameNotice = msg.game.last_result_text;
+                }
+              }
+            } else if (msg.type === 'resolved') {
+              if (msg.scoreboard) this.scoreboard = msg.scoreboard;
+              if (this.gameEnabled) this.refreshLeaderboard();
+            }
+          };
+        },
+
+        pushChartPoint(ts, logRv, models) {
+          this.seriesTs.push(ts);
+          this.seriesActual.push(logRv);
+          for (const [m, q] of Object.entries(models)) {
+            if (!this.seriesModels[m]) this.seriesModels[m] = { q10: [], q50: [], q90: [] };
+            this.seriesModels[m].q10.push(q.q10);
+            this.seriesModels[m].q50.push(q.q50);
+            this.seriesModels[m].q90.push(q.q90);
+          }
+          if (this.seriesTs.length > 240) {
+            this.seriesTs.shift();
+            this.seriesActual.shift();
+            for (const m of Object.keys(this.seriesModels)) {
+              this.seriesModels[m].q10.shift();
+              this.seriesModels[m].q50.shift();
+              this.seriesModels[m].q90.shift();
+            }
+          }
+        },
+
+        initChart() {
+          const wrap = document.getElementById('uplotWrap');
+          const opts = {
+            width: wrap.clientWidth || 600,
+            height: 240,
+            scales: { x: { time: true }, y: { auto: true } },
+            axes: [
+              { stroke: '#8b9bb4', grid: { stroke: '#1f2a3d' } },
+              { stroke: '#8b9bb4', grid: { stroke: '#1f2a3d' } },
+            ],
+            bands: [{ series: [4, 2], fill: 'rgba(245,158,11,0.14)' }],
+            series: [
+              {},
+              { label: 'Actual log(RV30)', stroke: '#06b6d4', width: 2 },
+              { label: 'q10', stroke: 'rgba(245,158,11,0.45)', width: 1, dash: [4, 4] },
+              { label: 'q50', stroke: '#f59e0b', width: 2 },
+              { label: 'q90', stroke: 'rgba(245,158,11,0.45)', width: 1, dash: [4, 4] },
+            ],
+          };
+          this.uplot = new uPlot(opts, [[], [], [], [], []], wrap);
+          window.addEventListener('resize', () => {
+            if (this.uplot) this.uplot.setSize({ width: wrap.clientWidth || 600, height: 240 });
+            this.drawDepthLadder();
+          });
+        },
+
+        redrawChart() {
+          if (!this.uplot || this.seriesTs.length === 0) return;
+          const m = this.seriesModels[this.selectedModel] || { q10: [], q50: [], q90: [] };
+          const pad = (arr) => arr.length === this.seriesTs.length ? arr : this.seriesTs.map((_, i) => arr[i] ?? null);
+          this.uplot.setData([
+            this.seriesTs,
+            this.seriesActual,
+            pad(m.q10),
+            pad(m.q50),
+            pad(m.q90),
+          ]);
+        },
+
+        drawDepthLadder() {
+          const canvas = document.getElementById('depthCanvas');
+          if (!canvas) return;
+          const dpr = window.devicePixelRatio || 1;
+          const w = canvas.clientWidth || 500;
+          const h = canvas.clientHeight || 280;
+          if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+            canvas.width = w * dpr;
+            canvas.height = h * dpr;
+          }
+          const ctx = canvas.getContext('2d');
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.clearRect(0, 0, w, h);
+
+          const levels = Math.min(12, Math.max(this.bids.length, this.asks.length));
+          if (!levels) return;
+          const maxQty = Math.max(
+            0.001,
+            ...this.bids.slice(0, levels).map(x => x[1]),
+            ...this.asks.slice(0, levels).map(x => x[1])
+          );
+          const halfW = w / 2 - 8;
+          const rowH = (h - 24) / levels;
+          ctx.font = '11px monospace';
+
+          for (let i = 0; i < levels; i++) {
+            const y = 18 + i * rowH;
+            if (i < this.bids.length) {
+              const [bp, bq] = this.bids[i];
+              const bw = (bq / maxQty) * (halfW - 60);
+              ctx.fillStyle = 'rgba(16,185,129,0.28)';
+              ctx.fillRect(halfW - bw, y, bw, rowH - 3);
+              ctx.fillStyle = '#10b981';
+              ctx.textAlign = 'left';
+              ctx.fillText(bp.toFixed(2), 4, y + rowH * 0.68);
+              ctx.fillStyle = '#cbd5e1';
+              ctx.textAlign = 'right';
+              ctx.fillText(bq.toFixed(3), halfW - 4, y + rowH * 0.68);
+            }
+            if (i < this.asks.length) {
+              const [ap, aq] = this.asks[i];
+              const aw = (aq / maxQty) * (halfW - 60);
+              ctx.fillStyle = 'rgba(244,63,94,0.28)';
+              ctx.fillRect(w / 2 + 8, y, aw, rowH - 3);
+              ctx.fillStyle = '#f43f5e';
+              ctx.textAlign = 'right';
+              ctx.fillText(ap.toFixed(2), w - 4, y + rowH * 0.68);
+              ctx.fillStyle = '#cbd5e1';
+              ctx.textAlign = 'left';
+              ctx.fillText(aq.toFixed(3), w / 2 + 12, y + rowH * 0.68);
+            }
+          }
+          ctx.fillStyle = '#8b9bb4';
+          ctx.textAlign = 'left';
+          ctx.fillText('BIDS', 4, 12);
+          ctx.textAlign = 'right';
+          ctx.fillText('ASKS', w - 4, 12);
+        },
+
+        async submitPick(choice) {
+          if (!this.game.round_id) return;
+          try {
+            const res = await fetch('/api/game/predict', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                round_id: this.game.round_id,
+                nickname: this.nickname || 'anon',
+                choice,
+                confidence: this.confidence / 100.0,
+              }),
+            });
+            const data = await res.json();
+            if (res.ok) {
+              this.submittedRound = this.game.round_id;
+              this.gameNotice = `Locked in ${choice.toUpperCase()} (${this.confidence}%) for round #${this.game.round_id}`;
+            } else {
+              this.gameNotice = data.detail || 'Could not submit pick';
+            }
+          } catch (e) {
+            this.gameNotice = 'Network error submitting pick';
+          }
+        },
+
+        async refreshLeaderboard() {
+          try {
+            const res = await fetch('/api/game/leaderboard');
+            if (res.ok) {
+              const data = await res.json();
+              this.leaderboard = data.entries || [];
+            }
+          } catch {}
+        }
+      };
+    }
+  </script>
+</body>
+</html>
