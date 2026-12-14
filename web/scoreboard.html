@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RegimeRadar — Live Model Scoreboard &amp; Calibration</title>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.3/dist/cdn.min.js"></script>
+  <style>
+    :root {
+      --bg: #0b0f17; --card: #131a26; --border: #1f2a3d;
+      --text: #e5edf7; --muted: #8b9bb4; --green: #10b981;
+      --red: #f43f5e; --amber: #f59e0b; --cyan: #06b6d4;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Inter, ui-sans-serif, system-ui, sans-serif; background: var(--bg); color: var(--text); }
+    .container { max-width: 1080px; margin: 0 auto; padding: 16px; }
+    header {
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
+      padding: 12px 16px; background: var(--card); border: 1px solid var(--border); border-radius: 12px; margin-bottom: 14px;
+    }
+    .nav-link {
+      color: var(--cyan); text-decoration: none; font-size: 0.85rem; font-weight: 600;
+      padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px;
+    }
+    .banner {
+      padding: 12px 14px; border-radius: 10px; margin-bottom: 14px;
+      background: rgba(245,158,11,0.1); border: 1px solid rgba(245,158,11,0.35);
+      color: #fde68a; font-size: 0.86rem;
+    }
+    .grid { display: grid; gap: 14px; grid-template-columns: 1fr; }
+    @media (min-width: 860px) { .grid { grid-template-columns: 1.2fr 1fr; } }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+    h2 { margin: 0 0 10px; font-size: 1rem; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-size: 0.75rem; text-transform: uppercase; }
+    .muted { color: var(--muted); font-size: 0.8rem; }
+    canvas { width: 100%; height: 280px; display: block; }
+    footer {
+      margin-top: 16px; padding: 12px 16px; background: var(--card);
+      border: 1px solid var(--border); border-radius: 12px; font-size: 0.78rem; color: var(--muted);
+    }
+  </style>
+</head>
+<body x-data="scoreboardApp()" x-init="init()">
+  <div class="container">
+    <header>
+      <div>
+        <strong style="font-size:1.1rem;">RegimeRadar · Live Verification Scoreboard</strong>
+        <div class="muted" x-text="'Rolling 1h window · Resolved forecasts: ' + (board.n_resolved || 0)"></div>
+      </div>
+      <a class="nav-link" href="/">← Back to Live Radar</a>
+    </header>
+
+    <div class="banner">
+      <strong>Honest Sample Notice:</strong> Results shown here are measured on a small live sample as each 1-second forecast resolves 30 seconds later. Treat early numbers as a live demonstration of causal verification rather than long-horizon statistical proof.
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h2>Rolling 1h Model Performance (t+30s)</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Model</th>
+              <th>N</th>
+              <th>Mean Pinball</th>
+              <th>MAE (q50)</th>
+              <th>80% Cov</th>
+              <th>Lift vs EWMA</th>
+            </tr>
+          </thead>
+          <tbody>
+            <template x-for="[name, s] in Object.entries(board.models || {})" :key="name">
+              <tr>
+                <td style="font-weight:600;" x-text="name"></td>
+                <td x-text="s.n"></td>
+                <td x-text="s.mean_pinball.toFixed(4)"></td>
+                <td x-text="s.mae_q50.toFixed(4)"></td>
+                <td x-text="(s.coverage_80 * 100).toFixed(1) + '%'"></td>
+                <td :style="{color: s.lift_vs_ewma >= 0 ? 'var(--green)' : 'var(--red)'}"
+                    x-text="(s.lift_vs_ewma >= 0 ? '+' : '') + (s.lift_vs_ewma * 100).toFixed(1) + '%'"></td>
+              </tr>
+            </template>
+            <tr x-show="Object.keys(board.models || {}).length === 0">
+              <td colspan="6" class="muted">No resolved forecasts yet — leave the server running for 30+ seconds.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h2>Quantile Reliability Plot (q10 / q50 / q90)</h2>
+        <canvas id="relCanvas"></canvas>
+        <div class="muted" style="margin-top:6px;">
+          Dashed diagonal = perfect calibration (empirical P(y ≤ q_α) = α).
+        </div>
+      </div>
+    </div>
+
+    <footer>
+      Educational &amp; paper-trading research only. Does not predict price direction and is not financial advice.
+    </footer>
+  </div>
+
+  <script>
+    function scoreboardApp() {
+      return {
+        board: { n_resolved: 0, models: {}, reliability: [] },
+        colors: { ewma: '#f59e0b', persistence: '#8b9bb4', lgbm: '#10b981', river: '#06b6d4' },
+
+        async init() {
+          await this.refresh();
+          setInterval(() => this.refresh(), 5000);
+          window.addEventListener('resize', () => this.drawReliability());
+        },
+
+        async refresh() {
+          try {
+            const res = await fetch('/api/scoreboard?window_seconds=3600');
+            if (res.ok) {
+              this.board = await res.json();
+              this.drawReliability();
+            }
+          } catch {}
+        },
+
+        drawReliability() {
+          const canvas = document.getElementById('relCanvas');
+          if (!canvas) return;
+          const dpr = window.devicePixelRatio || 1;
+          const w = canvas.clientWidth || 400;
+          const h = canvas.clientHeight || 280;
+          if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+            canvas.width = w * dpr;
+            canvas.height = h * dpr;
+          }
+          const ctx = canvas.getContext('2d');
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.clearRect(0, 0, w, h);
+
+          const pad = 36;
+          const pw = w - pad * 2;
+          const ph = h - pad * 2;
+          const xOf = (v) => pad + v * pw;
+          const yOf = (v) => pad + (1 - v) * ph;
+
+          // Axes
+          ctx.strokeStyle = '#334155';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(pad, pad, pw, ph);
+
+          // Ideal diagonal
+          ctx.setLineDash([5, 5]);
+          ctx.strokeStyle = '#64748b';
+          ctx.beginPath();
+          ctx.moveTo(xOf(0), yOf(0));
+          ctx.lineTo(xOf(1), yOf(1));
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          ctx.fillStyle = '#8b9bb4';
+          ctx.font = '11px sans-serif';
+          for (const tick of [0.1, 0.5, 0.9]) {
+            ctx.fillText(tick.toFixed(1), xOf(tick) - 8, h - 14);
+            ctx.fillText(tick.toFixed(1), 6, yOf(tick) + 4);
+          }
+
+          const rel = this.board.reliability || [];
+          let legY = pad + 14;
+          for (const item of rel) {
+            const col = this.colors[item.model] || '#e2e8f0';
+            const pts = [
+              [0.1, item.empirical_q10],
+              [0.5, item.empirical_q50],
+              [0.9, item.empirical_q90],
+            ];
+            ctx.strokeStyle = col;
+            ctx.fillStyle = col;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            pts.forEach(([nx, ny], idx) => {
+              if (idx === 0) ctx.moveTo(xOf(nx), yOf(ny));
+              else ctx.lineTo(xOf(nx), yOf(ny));
+            });
+            ctx.stroke();
+            pts.forEach(([nx, ny]) => {
+              ctx.beginPath();
+              ctx.arc(xOf(nx), yOf(ny), 4, 0, Math.PI * 2);
+              ctx.fill();
+            });
+            ctx.fillText(item.model, pad + 10, legY);
+            legY += 16;
+          }
+        }
+      };
+    }
+  </script>
+</body>
+</html>
